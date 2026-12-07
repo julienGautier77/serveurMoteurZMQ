@@ -2,7 +2,7 @@
 
 Serveur ZMQ des moteurs RSAI (tourne sur le Motor-Server, 10.0.1.57).
 
-Les interfaces moteurs (clients) sont dans le dépôt **serveurRSAI_ZMQ**
+Les interfaces moteurs (clients) sont dans le dépôt **motorsRSAI**
 (`zmq_client_RSAI.py`, MainTrees, oneMotorGui, TiltGui, RosaMotors, DanaMotors...).
 Le protocole est partagé : si on change `zmq_server_RSAI.py`, vérifier `zmq_client_RSAI.py`.
 
