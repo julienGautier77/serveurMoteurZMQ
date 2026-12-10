@@ -9,6 +9,11 @@ import threading
 import ctypes
 
 
+def _v(x):
+    """ctypes value (c_int, c_int16...) -> python int ; the server passes ctypes objects"""
+    return x.value if hasattr(x, 'value') else x
+
+
 class DummyPilMotTango:
     """
     Classe simulant le comportement de PilMotTango.dll
@@ -47,8 +52,8 @@ class DummyPilMotTango:
                     self.racks[rack_num] = {}
                     self.connection_states[rack_num] = 3  # 3 = connecté
                     
-                    # Initialiser 6 moteurs par rack
-                    for motor_num in range(1, 7):
+                    # Initialiser 14 moteurs par rack
+                    for motor_num in range(1, 15):  # 14 motors per rack, as in moteurRSAIFDB_dummy
                         self.racks[rack_num][motor_num] = {
                             'position': 0,
                             'status': 0x0080,  # 0x0080 = ok
@@ -107,6 +112,7 @@ class DummyPilMotTango:
         Returns:
             int - état de connexion (3 = connecté, autres = déconnecté)
         """
+        numRack = _v(numRack)
         try:
             rack_num = numRack.value if isinstance(numRack, ctypes.c_int16) else numRack
             
@@ -134,6 +140,8 @@ class DummyPilMotTango:
         Returns:
             int - position du moteur en steps
         """
+        numRack = _v(numRack)
+        numMotor = _v(numMotor)
         try:
             with self.lock:
                 if numRack in self.racks and numMotor in self.racks[numRack]:
@@ -156,6 +164,8 @@ class DummyPilMotTango:
         Returns:
             int - status word du moteur (bitmap)
         """
+        numRack = _v(numRack)
+        numMotor = _v(numMotor)
         try:
             with self.lock:
                 if numRack in self.racks and numMotor in self.racks[numRack]:
@@ -187,6 +197,8 @@ class DummyPilMotTango:
         Returns:
             int - 0 si succès, autre si erreur
         """
+        numRack = _v(numRack)
+        numMotor = _v(numMotor)
         try:
             # Extraire les valeurs
             # cmd = regCde.value if isinstance(regCde, ctypes.c_uint) else regCde
@@ -234,35 +246,34 @@ class DummyPilMotTango:
     
     def _start_move(self, numRack, numMotor, position, velocity, absolute=True):
         """
-        Démarre un mouvement simulé dans un thread séparé
+        Démarre un mouvement simulé dans un thread séparé.
+        Un nouveau mouvement remplace le précédent : chaque mouvement a un
+        numéro (gen) et l'ancien thread s'arrête dès qu'il voit un autre numéro
+        (avant, les deux threads continuaient en parallèle vers deux cibles)
         """
         with self.lock:
             motor = self.racks[numRack][numMotor]
-            
-            # Arrêter un éventuel mouvement en cours
-            if motor['move_thread'] and motor['move_thread'].is_alive():
-                motor['is_moving'] = False
-                motor['move_thread'].join(timeout=0.1)
-            
+
             # Calculer la position cible
             if absolute:
                 target = position
             else:
                 target = motor['position'] + position
-            
+
+            motor['gen'] = motor.get('gen', 0) + 1
             motor['target_position'] = target
             motor['velocity'] = velocity
             motor['is_moving'] = True
-            
+
             # Démarrer le thread de mouvement
             motor['move_thread'] = threading.Thread(
                 target=self._simulate_move,
-                args=(numRack, numMotor),
+                args=(numRack, numMotor, motor['gen']),
                 daemon=True
             )
             motor['move_thread'].start()
-    
-    def _simulate_move(self, numRack, numMotor):
+
+    def _simulate_move(self, numRack, numMotor, gen=None):
         """
         Simule un mouvement progressif du moteur
         """
@@ -289,6 +300,8 @@ class DummyPilMotTango:
             
             while True:
                 with self.lock:
+                    if gen is not None and motor.get('gen') != gen:
+                        break  # remplacé par un nouveau mouvement
                     if not motor['is_moving']:
                         break
                     
