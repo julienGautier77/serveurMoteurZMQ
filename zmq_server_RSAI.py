@@ -13,6 +13,7 @@ import ctypes
 import pathlib
 import os
 import traceback
+import json
 from datetime import datetime
 from collections import deque
 # import uuid
@@ -100,6 +101,7 @@ class SERVERRSAI(QWidget):
         self.listRackIP = self.db.rEquipmentList()
         self.rackName = []
         self.nbMotorRack = [] # npb de moteur dans les racks 
+        self.rawNames = {}  # noms des moteurs tels que dans la base RSAI (pour allposition)
         for IP in self.listRackIP:
             self.rackName.append(self.db.nameEquipment(IP))
 
@@ -112,6 +114,7 @@ class SERVERRSAI(QWidget):
             self.listMotorServ = []
             self.listMotor = self.db.listMotorName(ip)
             self.nbMotorRack.append(len(self.listMotor))
+            self.rawNames[ip] = [str(n) for n in self.listMotor]
             num = list(range(1, len(self.listMotor) + 1))
             dict_name = "self.dictMotor" + "_" + str(ip)
             self.listMotor = [element.replace('Â', ' ') for element in self.listMotor]
@@ -471,6 +474,9 @@ class SERVERZMQ(QtCore.QThread):
         try:
             msgsplit = msgReceived.split(',')
             msgsplit = [msg.strip() for msg in msgsplit]
+            if len(msgsplit) == 2 and msgsplit[1] == 'allposition':
+                # "<ip>, allposition" : toutes les positions d'un rack en une reponse
+                return self.allPosition(msgsplit[0]), None
             if len(msgsplit) > 1:
                 ip = msgsplit[0]
                 axe =  int(msgsplit[1])
@@ -710,6 +716,31 @@ class SERVERZMQ(QtCore.QThread):
             # traceback.print_exc()
             return 'error\n', f"ERROR - Exception lors du traitement du message: {e}"
         
+    def allPosition(self, ip):
+        """Positions (en pas) de tous les moteurs du rack ip, en une reponse JSON.
+        Le thread de PilMotTango (Start) lit deja tout le rack en une seule trame
+        (fonction RSAI 0x51, DllOpenMB_FctRSAI) toutes les 10 ms : rPositionMot lit
+        cette memoire, sans acces reseau ni base Firebird.
+        Reponse : {"ip", "rack", "connexion" (3 = ok), "pos" [pas], "step" [unite/pas], "nom" [noms RSAI]}
+        """
+        numEsim = self.listRackIP.index(ip)
+        nbMot = self.parent.nbMotorRack[numEsim]
+        dict_name = "self.dictMotor" + "_" + str(ip)
+        connexion = self.PilMot.rEtatConnexion(ctypes.c_int16(numEsim))
+        pos = []
+        step = []
+        for axe in range(1, nbMot + 1):
+            pos.append(int(self.PilMot.rPositionMot(ctypes.c_int(numEsim), ctypes.c_int(axe))))
+            st = self.conf.value(self.dict_moteurs[dict_name][axe] + '/stepmotor')
+            try:
+                step.append(float(st))
+            except (TypeError, ValueError):
+                step.append(1.0)
+        noms = self.parent.rawNames.get(ip, [])
+        return json.dumps({'ip': ip, 'rack': str(self.parent.rackName[numEsim]),
+                           'connexion': int(connexion), 'pos': pos, 'step': step,
+                           'nom': noms}) + '\n'
+
     def handleLog(self, log_data):
         """Gère les messages de log reçus des workers"""
         try:
