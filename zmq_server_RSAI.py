@@ -19,7 +19,7 @@ from datetime import datetime
 from collections import deque
 # import uuid
 from PyQt6 import QtCore
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QCheckBox, QPushButton, QTextEdit, QDialog, QMessageBox)
+from PyQt6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QCheckBox, QPushButton, QTextEdit, QDialog, QMessageBox)
 from PyQt6.QtCore import Qt, pyqtSignal, QObject
 from PyQt6.QtGui import QIcon
 import qdarkstyle
@@ -289,9 +289,29 @@ class SERVERRSAI(QWidget):
         self.logButton.clicked.connect(self.showLog)
         self.logButton.setMinimumHeight(40)
         hbox3.addWidget(self.logButton)
+        # relit la base RSAI (noms, step, butees, references) sans redemarrer le serveur
+        self.updateButton = QPushButton('🔄 Mise à jour depuis la base RSAI')
+        self.updateButton.setToolTip("Relit noms, step, butées et références dans la base Firebird RSAI\n"
+                                     "(après une modification faite dans le logiciel RSAI)")
+        self.updateButton.clicked.connect(self.updateButtonClicked)
+        self.updateButton.setMinimumHeight(40)
+        hbox3.addWidget(self.updateButton)
         vbox1.addLayout(hbox3)
         
         self.setLayout(vbox1)
+
+    def updateButtonClicked(self):
+        self.updateButton.setEnabled(False)
+        self.updateButton.setText('⏳ Mise à jour en cours...')
+        QApplication.processEvents()
+        try:
+            self.server.updateFromRSAI('bouton')
+            self.addLog('SYSTEM', 'Mise à jour depuis la base RSAI (bouton)')
+            self.updateButton.setText('✅ Mise à jour faite à ' + datetime.now().strftime('%H:%M:%S'))
+        except Exception as e:
+            self.addLog('ERROR', f'Mise à jour depuis la base RSAI : {e}')
+            self.updateButton.setText('❌ Erreur mise à jour (voir historique)')
+        self.updateButton.setEnabled(True)
 
     def connexionRack(self):
 
