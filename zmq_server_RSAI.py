@@ -14,6 +14,7 @@ import pathlib
 import os
 import traceback
 import json
+import struct
 from datetime import datetime
 from collections import deque
 # import uuid
@@ -37,6 +38,73 @@ class WorkerSignals(QObject):
     signalUpdate = pyqtSignal(object)
     signalHeartbeat = pyqtSignal(str)
     signalLog = pyqtSignal(str)
+
+
+class RACKMODBUS:
+    """Lecture directe (lecture seule) des positions d'un rack ESBIM en Modbus TCP,
+    avec la fonction specifique RSAI 0x51 : tous les modules du rack en une seule trame
+    (doc RSAI MUT 0198E Adressage OpenModBus 2.11 et 3.3.9 : zone lecture du module n en
+    0x1000 + n*0x100, mot 0 = type (0x4E = 2AXBOC), mots 1-2 position axe 1, 3-4 axe 2, poids fort d'abord).
+    Connexion separee de celle de PilMotTango (l'ESBIM en accepte plusieurs) ; ~1 ms par rack.
+    """
+    def __init__(self, ip, port=502, timeout=1.0):
+        self.ip = ip
+        self.port = port
+        self.timeout = timeout
+        self.sock = None
+        self.tid = 0
+        self.lock = threading.Lock()
+
+    def _recv(self, n):
+        d = b''
+        while len(d) < n:
+            c = self.sock.recv(n - len(d))
+            if not c:
+                raise ConnectionError('connexion fermee par ' + self.ip)
+            d += c
+        return d
+
+    def _fct51(self, nbSlot):
+        if self.sock is None:
+            self.sock = _socket.create_connection((self.ip, self.port), timeout=self.timeout)
+        self.tid = (self.tid + 1) & 0xFFFF
+        pdu = bytes([0x51, 0, nbSlot]) + b''.join(struct.pack('>HB', 0x1000 + k * 0x100, 5) for k in range(1, nbSlot + 1))
+        self.sock.sendall(struct.pack('>HHHB', self.tid, 0, len(pdu) + 1, 1) + pdu)
+        tid, _, ln, _ = struct.unpack('>HHHB', self._recv(7))
+        r = self._recv(ln - 1)
+        if tid != self.tid or r[0] != 0x51:
+            raise IOError(f'reponse Modbus inattendue de {self.ip} : {r[:4].hex()}')
+        pos = {}
+        i = 2
+        for _ in range(r[1]):
+            adr, nw = struct.unpack('>HB', r[i:i + 3])
+            w = struct.unpack('>%dH' % nw, r[i + 3:i + 3 + 2 * nw])
+            i += 3 + 2 * nw
+            slot = (adr - 0x1000) // 0x100
+            if nw >= 5 and (w[0] & 0xFF) == 0x4E:
+                pos[2 * slot - 1] = struct.unpack('>i', struct.pack('>HH', w[1], w[2]))[0]
+                pos[2 * slot] = struct.unpack('>i', struct.pack('>HH', w[3], w[4]))[0]
+        return pos
+
+    def positions(self, nbMot):
+        """{numero moteur: position en pas} ; un nouvel essai apres reconnexion si erreur"""
+        nbSlot = min((nbMot + 1) // 2, 8)
+        with self.lock:
+            for essai in range(2):
+                try:
+                    return self._fct51(nbSlot)
+                except Exception:
+                    self.close()
+                    if essai == 1:
+                        raise
+
+    def close(self):
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+            self.sock = None
 
 
 class SERVERRSAI(QWidget):
@@ -322,6 +390,7 @@ class SERVERZMQ(QtCore.QThread):
         self.conf = conf
         self.listRackIP = listRackIP
         self.dict_moteurs = dict_moteurs
+        self.rackModbus = {}  # lecture directe des positions (allposition), une connexion par rack
 
         # Configuration ZMQ
         self.context = zmq.Context()
@@ -718,19 +787,32 @@ class SERVERZMQ(QtCore.QThread):
         
     def allPosition(self, ip):
         """Positions (en pas) de tous les moteurs du rack ip, en une reponse JSON.
-        Le thread de PilMotTango (Start) lit deja tout le rack en une seule trame
-        (fonction RSAI 0x51, DllOpenMB_FctRSAI) toutes les 10 ms : rPositionMot lit
-        cette memoire, sans acces reseau ni base Firebird.
-        Reponse : {"ip", "rack", "connexion" (3 = ok), "pos" [pas], "step" [unite/pas], "nom" [noms RSAI]}
+        Lecture directe du rack en une trame Modbus (fonction RSAI 0x51, classe RACKMODBUS, ~1 ms) ;
+        si elle echoue, rPositionMot de PilMotTango pour chaque moteur (lent : ~150 ms par appel).
+        Reponse : {"ip", "rack", "connexion" (3 = ok), "source" (modbus/dll), "pos" [pas],
+                   "step" [unite/pas], "nom" [noms RSAI]}
         """
         numEsim = self.listRackIP.index(ip)
         nbMot = self.parent.nbMotorRack[numEsim]
         dict_name = "self.dictMotor" + "_" + str(ip)
-        connexion = self.PilMot.rEtatConnexion(ctypes.c_int16(numEsim))
+        try:
+            if ip not in self.rackModbus:
+                self.rackModbus[ip] = RACKMODBUS(ip)
+            posMB = self.rackModbus[ip].positions(nbMot)
+            connexion = 3
+            source = 'modbus'
+        except Exception as e:
+            self.signals.signalLog.emit(f"allposition||Modbus direct {ip} : {e} -> PilMotTango")
+            posMB = {}
+            connexion = self.PilMot.rEtatConnexion(ctypes.c_int16(numEsim))
+            source = 'dll'
         pos = []
         step = []
         for axe in range(1, nbMot + 1):
-            pos.append(int(self.PilMot.rPositionMot(ctypes.c_int(numEsim), ctypes.c_int(axe))))
+            if axe in posMB:
+                pos.append(posMB[axe])
+            else:
+                pos.append(int(self.PilMot.rPositionMot(ctypes.c_int(numEsim), ctypes.c_int(axe))))
             st = self.conf.value(self.dict_moteurs[dict_name][axe] + '/stepmotor')
             try:
                 step.append(float(st))
@@ -738,7 +820,7 @@ class SERVERZMQ(QtCore.QThread):
                 step.append(1.0)
         noms = self.parent.rawNames.get(ip, [])
         return json.dumps({'ip': ip, 'rack': str(self.parent.rackName[numEsim]),
-                           'connexion': int(connexion), 'pos': pos, 'step': step,
+                           'connexion': int(connexion), 'source': source, 'pos': pos, 'step': step,
                            'nom': noms}) + '\n'
 
     def handleLog(self, log_data):
@@ -810,6 +892,8 @@ class SERVERZMQ(QtCore.QThread):
 
     def stopThread(self):
         self.isConnected = False
+        for r in self.rackModbus.values():
+            r.close()
         time.sleep(4)
         try: 
             self.frontend.close()
