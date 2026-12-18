@@ -712,7 +712,9 @@ class SERVERZMQ(QtCore.QThread):
                 try:
                     nouveau = para3.strip()[:20]
                     self.parent.db.setNameMoteur(ip, axe, nouveau)
-                    self.conf.setValue(name + '/nom', nouveau)
+                    # .ini : meme forme qu'au demarrage (initFromRSAIDB)
+                    nomIni = nouveau.replace('Â', ' ').replace('°', ' ').replace(' ', '_')
+                    self.conf.setValue(name + '/nom', nomIni)
                     noms = self.parent.rawNames.get(ip)
                     if noms is not None and 0 < axe <= len(noms):
                         noms[axe - 1] = nouveau
