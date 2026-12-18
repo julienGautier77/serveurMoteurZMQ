@@ -143,6 +143,11 @@ class SERVERRSAI(QWidget):
                 raise ConnectionError("Failed to connect to database")
             else:
                 self.addLog('SYSTEM', 'connexion to databse firebird RSAI')
+                try:  # visible dans PilMotServeur (liste des programmes connectes a la base)
+                    self.db.registerConnectedList('ServeurZMQ', 'Python')
+                    self.addLog('SYSTEM', 'inscrit dans la liste des programmes connectes (PilMotServeur)')
+                except Exception as e:
+                    self.addLog('ERROR', f'TbConnectedList : {e}')
                 
         except Exception as e:
             self.addLog('ERROR', '🔄 Switching to dummy database firebird RSAI')

@@ -21,6 +21,9 @@ import socket
 from PyQt6.QtCore import QUuid, QMutex
 import sys
 import os
+import threading
+import uuid
+import datetime
 
 IPSoft = socket.gethostbyname(socket.gethostname())  # get the ip adress of the computer
 
@@ -68,6 +71,10 @@ class FirebirdConnect():
 
     def closeConnection(self):
     # close connection
+        try:
+            self.unregisterConnectedList()
+        except Exception as e:
+            print('TbConnectedList :', e)
         print('close cursor')
         time.sleep(5)
         self.cur.close()
@@ -77,13 +84,53 @@ class FirebirdConnect():
         print('now close connection to db')
         self.con.close()
 
-    def addSoftToConnectedList(self):
-        # add adress ip of the soft in the data base
-        # not working yet  to do ...
-        # need to create new Pikd for the table ...
-        insert = ("INSERT INTO TbConnectedList(d_ParaDbUUID, d_ParaDbConnectName,d_ParaDbAlias) values(%s,%s,%s)" % (str(UUIDSoftware), str(IPSoft), ""))
-        self.cur.execute(insert)
-        self.con.commit()
+    def registerConnectedList(self, nameSoft='ServeurZMQ', alias='Python'):
+        """Inscrit ce programme dans TbConnectedList (liste des programmes connectes a la base,
+        affichee par le logiciel PilMotServeur) et incremente HeartCnt toutes les secondes,
+        comme le font les logiciels RSAI. Connexion a la base separee (thread).
+        Colonnes : PkId, NumUUID, NameSoft(15), Alias(15), HostName(15), Address(16), TimeConnect, HeartCnt
+        """
+        host = socket.gethostname()[:15]
+        self._clCon = connect(r'C:\PilMotDB\PILMOTCONFIG.FDB', user='sysdba', password='masterkey')
+        cur = self._clCon.cursor()
+        # ligne laissee par un arret brutal precedent
+        cur.execute("DELETE FROM TbConnectedList WHERE NameSoft = ? AND HostName = ?", (nameSoft[:15], host))
+        cur.execute("SELECT COALESCE(MAX(PkId), 0) + 1 FROM TbConnectedList")
+        self._clPkId = cur.fetchone()[0]
+        cur.execute("INSERT INTO TbConnectedList (PkId, NumUUID, NameSoft, Alias, HostName, Address, TimeConnect, HeartCnt) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+                    (self._clPkId, str(uuid.uuid4()), nameSoft[:15], alias[:15], host, IPSoft[:16],
+                     datetime.datetime.now().replace(microsecond=0)))
+        self._clCon.commit()
+        self._clStop = threading.Event()
+
+        def heartbeat():
+            while not self._clStop.wait(1.0):
+                try:
+                    c = self._clCon.cursor()
+                    c.execute("UPDATE TbConnectedList SET HeartCnt = HeartCnt + 1 WHERE PkId = ?", (self._clPkId,))
+                    self._clCon.commit()
+                    c.close()
+                except Exception as e:
+                    print('TbConnectedList heartbeat :', e)
+        self._clThread = threading.Thread(target=heartbeat, daemon=True, name='FDB-heartbeat')
+        self._clThread.start()
+        return self._clPkId
+
+    def unregisterConnectedList(self):
+        """retire ce programme de TbConnectedList"""
+        if getattr(self, '_clCon', None) is None:
+            return
+        self._clStop.set()
+        self._clThread.join(3)
+        try:
+            c = self._clCon.cursor()
+            c.execute("DELETE FROM TbConnectedList WHERE PkId = ?", (self._clPkId,))
+            self._clCon.commit()
+            c.close()
+        finally:
+            self._clCon.close()
+            self._clCon = None
 
     def listProgConnected(self):
         # Read the list of programs connected to database

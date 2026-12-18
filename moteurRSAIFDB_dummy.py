@@ -97,6 +97,12 @@ class FirebirdConnect():
                 'is_moving': False
             }
 
+    def registerConnectedList(self, nameSoft='ServeurZMQ', alias='Python'):
+        return 0
+
+    def unregisterConnectedList(self):
+        pass
+
     def closeConnection(self):
         print('Closing connection to database')
 
