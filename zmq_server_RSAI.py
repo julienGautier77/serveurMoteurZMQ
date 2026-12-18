@@ -45,9 +45,12 @@ class RACKMODBUS:
     avec la fonction specifique RSAI 0x51 : tous les modules du rack en une seule trame
     (doc RSAI MUT 0198E Adressage OpenModBus 2.11 et 3.3.9 : zone lecture du module n en
     0x1000 + n*0x100, mot 0 = type (0x4E = 2AXBOC), mots 1-2 position axe 1, 3-4 axe 2, poids fort d'abord).
-    Connexion separee de celle de PilMotTango (l'ESBIM en accepte plusieurs) ; ~1 ms par rack.
+    Un ESBIM n'accepte que 3 connexions (logiciel RSAI, PilMotTango de ce serveur, et une
+    pour d'autres programmes) : on ouvre la connexion, on lit, on la ferme tout de suite
+    (quelques ms par lecture) pour ne jamais garder la 3e place. Si elle est prise : erreur
+    -> le serveur utilise PilMotTango.
     """
-    def __init__(self, ip, port=502, timeout=1.0):
+    def __init__(self, ip, port=502, timeout=0.3):
         self.ip = ip
         self.port = port
         self.timeout = timeout
@@ -87,16 +90,13 @@ class RACKMODBUS:
         return pos
 
     def positions(self, nbMot):
-        """{numero moteur: position en pas} ; un nouvel essai apres reconnexion si erreur"""
+        """{numero moteur: position en pas} ; connexion ouverte puis fermee aussitot"""
         nbSlot = min((nbMot + 1) // 2, 8)
         with self.lock:
-            for essai in range(2):
-                try:
-                    return self._fct51(nbSlot)
-                except Exception:
-                    self.close()
-                    if essai == 1:
-                        raise
+            try:
+                return self._fct51(nbSlot)
+            finally:
+                self.close()
 
     def close(self):
         if self.sock is not None:
