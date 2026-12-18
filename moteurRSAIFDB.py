@@ -428,6 +428,7 @@ class FirebirdConnect():
 
         if NoParam in self.listParaStr.values():  # str
             tbToread = "TbParameterSTR"
+            valParam = str(valParam).replace("'", "''")  # apostrophe dans un nom (SQL)
             UPDATE = "UPDATE %s set ValParam ='%s' WHERE IdName= %s and IdModule =%s and NumAxis =%s ;" % (tbToread, valParam, str(NoParam), str(PkIdModuleBIM), str(NoAxis))
             a = cursor.execute(UPDATE)
             self.con.commit()

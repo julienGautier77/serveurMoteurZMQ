@@ -510,6 +510,7 @@ class SERVERZMQ(QtCore.QThread):
         active_clients = set()
 
         while self.isConnected:
+            ident = None
             try:
                 # ✅ Recevoir TOUTES les frames (identité + vide + message)
                 frames = socket.recv_multipart()
@@ -519,9 +520,10 @@ class SERVERZMQ(QtCore.QThread):
                     self.parent.addLog('ERROR',f"⚠️ Worker-{worker_id}: frames incomplètes: {len(frames)}")
                     continue
                 
-                client_id = frames[0].decode('utf-8')
+                ident = frames[0]  # identite brute : on la renvoie telle quelle
+                client_id = ident.decode('utf-8', errors='replace')  # un client sans IDENTITY a une identite binaire
                 empty = frames[1]  # Frame vide
-                message = frames[2].decode('utf-8')
+                message = frames[2].decode('utf-8', errors='replace')
                 
                 #print(f"📥 Worker-{worker_id} reçu de {client_id}: {message}")
                 
@@ -541,7 +543,7 @@ class SERVERZMQ(QtCore.QThread):
                 self.signals.signalHeartbeat.emit(client_id)
                 # ✅ Renvoyer TOUTES les frames (identité + vide + réponse)
                 socket.send_multipart([
-                    client_id.encode('utf-8'),
+                    ident,
                     b'',
                     response.encode('utf-8')
                 ])
@@ -560,7 +562,8 @@ class SERVERZMQ(QtCore.QThread):
                 print(f"❌ Exception Worker-{worker_id}: {e}")
                 traceback.print_exc()
                 try:
-                    socket.send_string("error\n")
+                    if ident is not None:  # repondre au client (avec son enveloppe) pour qu'il n'attende pas
+                        socket.send_multipart([ident, b'', b'error\n'])
                 except Exception:
                     pass
 
@@ -702,16 +705,21 @@ class SERVERZMQ(QtCore.QThread):
 
             elif cmd == 'name':
                 nameGiven = str(self.conf.value(name + '/nom'))
-                return nameGiven, None
+                return nameGiven + '\n', None
 
             elif cmd == 'setName':
+                # nom du moteur : base RSAI (TbParameterSTR, 20 caracteres max) + .ini + noms de allposition
                 try:
-                    ## to do 
-                    log_message = f"SETNAME - {name} renommé en {para3}"
+                    nouveau = para3.strip()[:20]
+                    self.parent.db.setNameMoteur(ip, axe, nouveau)
+                    self.conf.setValue(name + '/nom', nouveau)
+                    noms = self.parent.rawNames.get(ip)
+                    if noms is not None and 0 < axe <= len(noms):
+                        noms[axe - 1] = nouveau
+                    log_message = ('Name', f"SETNAME - {name} renommé en {nouveau}")
                     return 'ok\n', log_message
                 except Exception as e:
-                    # print(f'Error setName: {e}')
-                    log_message =('System', f"SETNAME - {name}  Error renommé en {para3}")
+                    log_message = ('ERROR', f"SETNAME - {name} : {e}")
                     return 'errorFB\n', log_message
 
             elif 'ref' in cmd:
@@ -794,8 +802,8 @@ class SERVERZMQ(QtCore.QThread):
             elif cmd == 'nbMotRack': # retourne la liste de tous le nombre de moteur par rack
                 nbMotRack = self.parent.nbMotorRack
                 return str(nbMotRack) + '\n', None
-            elif cmd == 'nbMotRackIP': # retourne l nombre de moteur pour le rack IP 
-                nbMotRack = self.parent.nbMotorRack
+            elif cmd == 'nbMotRackIP': # retourne le nombre de moteurs du rack ip ("<ip>, 1, nbMotRackIP")
+                nbMotRack = self.parent.nbMotorRack[self.listRackIP.index(ip)]
                 return str(nbMotRack) + '\n', None
             elif cmd == 'preset':
                 axe = ctypes.c_int(axe)
