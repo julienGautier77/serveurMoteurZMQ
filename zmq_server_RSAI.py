@@ -425,7 +425,7 @@ class SERVERZMQ(QtCore.QThread):
         self.context = zmq.Context()
         self.frontend_port = 5555
         self.backend_port = 5556
-        self.num_workers = 20
+        self.num_workers = 50  # appels DLL en parallele (~110 ms chacun) : 1 worker par requete simultanee
 
         # ROUTER pour recevoir les clients
         self.frontend = self.context.socket(zmq.ROUTER)
