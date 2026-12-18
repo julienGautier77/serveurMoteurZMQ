@@ -97,6 +97,9 @@ class FirebirdConnect():
                 'is_moving': False
             }
 
+    def finLecture(self):
+        pass
+
     def registerConnectedList(self, nameSoft='ServeurZMQ', alias='Python'):
         return 0
 

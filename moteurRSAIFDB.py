@@ -69,6 +69,13 @@ class FirebirdConnect():
                 print(e)
                 return False
 
+    def finLecture(self):
+        """Termine la transaction de lecture en cours (commit).
+        Sans cela elle reste ouverte jusqu'a l'arret du programme : Firebird ne peut plus
+        nettoyer les anciennes versions des lignes que PilMotServer met a jour ~100 fois/s,
+        la base grossit et le client RSAI ralentit."""
+        self.con.commit()
+
     def closeConnection(self):
     # close connection
         try:

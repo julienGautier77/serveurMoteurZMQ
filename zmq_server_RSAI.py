@@ -241,6 +241,10 @@ class SERVERRSAI(QWidget):
                 j += 1
                 
             i += 1
+        try:
+            self.db.finLecture()  # ne pas garder de transaction ouverte (bloque le nettoyage de la base)
+        except Exception as e:
+            self.addLog('ERROR', f'fin de lecture base RSAI : {e}')
 
     def updateFromRSAI(self):
         self.addLog('SYSTEM', 'updated from RSAI DataBase')
@@ -775,7 +779,7 @@ class SERVERZMQ(QtCore.QThread):
             elif cmd == 'setButeeNeg':
                 try:
                     butNeg = float(para3)
-                    self.parent.db.setButLogNegValue(ip,axe,butNeg)
+                    self.parent.db.setButeeNeg(ip, axe, butNeg)
                     self.conf.setValue(name + '/buteeNeg', butNeg)
                     log_message = ('Butee', f"SETBUTEENEG - {name} butée négative → {butNeg}")
                     return 'ok\n', None
